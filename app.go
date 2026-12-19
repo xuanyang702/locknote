@@ -251,7 +251,13 @@ func (a *App) SetupPassword(password, hint, displayKey string) (*core.SetupResul
 	if err != nil {
 		return nil, err
 	}
-	return c.SetupPassword(password, hint, displayKey)
+	result, err := c.SetupPassword(password, hint, displayKey)
+	if err == nil {
+		// 新建密码库：清掉钥匙串里可能残留的旧解锁密钥
+		a.clearTouchIDKey()
+		a.clearAutoUnlockKey()
+	}
+	return result, err
 }
 
 func (a *App) VerifyDataKey(displayKey string) (bool, error) {
@@ -273,6 +279,10 @@ func (a *App) Unlock(password string) (bool, error) {
 func (a *App) Lock() {
 	a.autoLockMu.Lock()
 	defer a.autoLockMu.Unlock()
+	// 关闭密码后不进入锁屏，避免用户被密码框挡住。
+	if a.isPasswordLockDisabled() {
+		return
+	}
 	a.lockNow()
 }
 
@@ -289,7 +299,7 @@ func (a *App) lockNow() {
 func (a *App) requestAutoLock() {
 	a.autoLockMu.Lock()
 	defer a.autoLockMu.Unlock()
-	if a.ctx == nil || a.autoLockTimer != nil || !a.IsUnlocked() {
+	if a.ctx == nil || a.autoLockTimer != nil || !a.IsUnlocked() || a.isPasswordLockDisabled() {
 		return
 	}
 	a.autoLockRequestID++
@@ -330,6 +340,8 @@ func (a *App) ChangePassword(oldPassword, newPassword, newHint string) error {
 	if err != nil {
 		return err
 	}
+	// 钥匙串里保存的是 dataKey 而不是主密码，修改主密码不会改变 dataKey，
+	// 因此 Touch ID 解锁密钥无需更新，仍然有效。
 	return c.ChangePassword(oldPassword, newPassword, newHint)
 }
 
@@ -338,6 +350,7 @@ func (a *App) ResetPasswordWithDataKey(displayKey, newPassword, newHint string) 
 	if err != nil {
 		return err
 	}
+	// 同上：恢复密钥重置密码也不改变 dataKey。
 	return c.ResetPasswordWithDataKey(displayKey, newPassword, newHint)
 }
 

@@ -159,7 +159,18 @@ function AppRoot() {
           App.GetVersion(),
           App.GetDataDir(),
         ]);
-        setUnlocked(unlocked);
+        let effectivelyUnlocked = unlocked;
+        if (!firstRun && !unlocked) {
+          try {
+            const auto = await App.TryAutoUnlock();
+            if (auto.success) {
+              effectivelyUnlocked = true;
+            }
+          } catch (error) {
+            console.error('Auto unlock failed:', error);
+          }
+        }
+        setUnlocked(effectivelyUnlocked);
         setVersion(version);
         setDataDir(dataDir);
 
@@ -213,6 +224,10 @@ function AppRoot() {
           void (async () => {
             try {
               await runAfterEditorSave(async () => {
+                const status = await App.GetPasswordLockStatus();
+                if (status.disabled) {
+                  return;
+                }
                 await App.Lock();
                 useStore.getState().setUnlocked(false);
               });

@@ -19,6 +19,7 @@ test('scroll sync only runs in split mode and guards against scroll echo', () =>
   assert.equal(/scrollSyncRef\.current = \{ source, at: now \};/.test(editorSource), true);
 });
 
-test('split editor keeps the line number gutter in sync with the textarea', () => {
-  assert.equal(/lineNumbers\.scrollTop = textarea\.scrollTop;/.test(editorSource), true);
+test('split editor refreshes block-handle geometry on editor scroll', () => {
+  assert.equal(/refreshBlockGeometry\(\)/.test(editorSource), true);
+  assert.equal(/lineNumbers\.scrollTop = editorScroll\.scrollTop;/.test(editorSource), false);
 });

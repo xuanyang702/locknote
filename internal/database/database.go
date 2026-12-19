@@ -268,6 +268,9 @@ func (d *DB) migrate() error {
 	if err := d.ensureAttachmentSchema(); err != nil {
 		return err
 	}
+	if err := d.ensureCredentialsSchema(); err != nil {
+		return err
+	}
 
 	if err := d.addNotebookIdColumn(); err != nil {
 		return err

@@ -9,6 +9,7 @@ import { SearchView } from './SearchView';
 import { SettingsView } from './SettingsView';
 import { CommandPalette } from './CommandPalette';
 import { TodoWorkspace } from './TodoWorkspace';
+import { CredentialsView } from './CredentialsView';
 import { ImageManager } from './ImageManager';
 import { CalendarView } from './CalendarView';
 import * as App from '../../wailsjs/go/main/App';
@@ -114,6 +115,8 @@ export function MainLayout() {
         return <SearchView />;
       case 'todos':
         return <TodoWorkspace />;
+      case 'credentials':
+        return <CredentialsView />;
       case 'calendar':
         return <CalendarView />;
       case 'images':

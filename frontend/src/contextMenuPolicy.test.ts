@@ -69,14 +69,18 @@ test('note editor context menu labels are localized', () => {
 test('note editor supports Ctrl or Cmd Z undo for title and content edits', () => {
   assert.equal(/type EditorSnapshot = \{/.test(editorSource), true);
   assert.equal(/const undoStackRef = useRef<EditorSnapshot\[\]>\(\[\]\)/.test(editorSource), true);
+  assert.equal(/const redoStackRef = useRef<EditorSnapshot\[\]>\(\[\]\)/.test(editorSource), true);
   assert.equal(/const pushUndoSnapshot = \(\) => \{/.test(editorSource), true);
-  assert.equal(/const undoLastEdit = \(target: EditableContextTarget \| null\) => \{/.test(editorSource), true);
+  assert.equal(/const undoLastEdit = \(target: EditableContextTarget \| null = contentTextareaRef\.current\) => \{/.test(editorSource), true);
+  assert.equal(/const redoLastEdit = \(target: EditableContextTarget \| null = contentTextareaRef\.current\) => \{/.test(editorSource), true);
   assert.equal(/const handleEditorUndoShortcut = \(event: ReactKeyboardEvent<EditableContextTarget>\) => \{/.test(editorSource), true);
-  assert.equal(/\(event\.metaKey \|\| event\.ctrlKey\) && !event\.shiftKey && event\.key\.toLowerCase\(\) === 'z'/.test(editorSource), true);
+  assert.equal(/key === 'z' && !event\.shiftKey/.test(editorSource), true);
   assert.equal(/const didUndo = undoLastEdit\(event\.currentTarget\);/.test(editorSource), true);
   assert.equal(/if \(!didUndo\) return false;[\s\S]*event\.preventDefault\(\);[\s\S]*return true;/.test(editorSource), true);
   assert.equal(/const handleTitleKeyDown = \(event: ReactKeyboardEvent<HTMLInputElement>\) => \{/.test(editorSource), true);
   assert.equal(/if \(handleEditorUndoShortcut\(event\)\) return;/.test(editorSource), true);
   assert.equal(/onKeyDown=\{handleTitleKeyDown\}/.test(editorSource), true);
-  assert.equal(/onChange=\{\(e\) => handleContentChange\(e\.target\.value\)\}/.test(editorSource), true);
+  assert.equal(editorSource.includes('<NoteWysiwygEditor'), true);
+  assert.equal(editorSource.includes('wysiwygRef.current.undo()'), true);
 });
+

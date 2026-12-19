@@ -141,13 +141,10 @@ test('auto lock opens a modal dialog for editing lock settings', () => {
   assert.equal(/justify-end border-t border-gray-100 pt-4/.test(settingsSource), false);
 });
 
-test('settings view persists the editor line number preference', () => {
-  assert.equal(/const LINE_NUMBERS_STORAGE_KEY = 'locknote-editor-show-line-numbers';/.test(settingsSource), true);
-  assert.equal(/const \[showLineNumbers, setShowLineNumbers\] = useState\(true\)/.test(settingsSource), true);
-  assert.equal(/localStorage\.setItem\(LINE_NUMBERS_STORAGE_KEY, value \? 'true' : 'false'\)/.test(settingsSource), true);
-  assert.equal(/window\.dispatchEvent\(new Event\(LINE_NUMBERS_CHANGE_EVENT\)\)/.test(settingsSource), true);
-  assert.equal(/checked=\{showLineNumbers\}/.test(settingsSource), true);
-  assert.equal(/\{t\.settings\.showLineNumbers\}/.test(settingsSource), true);
+test('settings view no longer exposes a dead source line-number preference', () => {
+  assert.equal(/LINE_NUMBERS_STORAGE_KEY/.test(settingsSource), false);
+  assert.equal(/showLineNumbers/.test(settingsSource), false);
+  assert.equal(/handleToggleLineNumbers/.test(settingsSource), false);
 });
 
 test('backup and trash views support embedded tab rendering', () => {
@@ -155,4 +152,15 @@ test('backup and trash views support embedded tab rendering', () => {
   assert.equal(/embedded = false/.test(backupSource), true);
   assert.equal(/interface TrashViewProps/.test(trashSource), true);
   assert.equal(/embedded = false/.test(trashSource), true);
+});
+
+test('password lock disable switch and confirm dialog are present', () => {
+  assert.equal(/disablePassword/.test(settingsSource), true);
+  assert.equal(/GetPasswordLockStatus/.test(settingsSource), true);
+  assert.equal(/DisablePasswordLock/.test(settingsSource), true);
+  assert.equal(/EnablePasswordLock/.test(settingsSource), true);
+  assert.equal(/showDisablePassword && \([\s\S]*role="dialog"[\s\S]*aria-modal="true"[\s\S]*\{t\.settings\.disablePasswordConfirmTitle\}/.test(settingsSource), true);
+  assert.equal(/tabSettings:\s*'设置'/.test(zhSource), true);
+  assert.equal(/disablePassword:\s*'关闭密码'/.test(zhSource), true);
+  assert.equal(/disablePassword:\s*'Disable Password'/.test(enSource), true);
 });

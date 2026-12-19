@@ -25,18 +25,23 @@ test('word count labels are localized for Chinese and English', () => {
   assert.equal(/wordCount:\s*'Words \{count\}'/.test(enUSSource), true);
 });
 
-test('note editor can render optional line numbers beside the markdown textarea', () => {
-  assert.equal(/const LINE_NUMBERS_STORAGE_KEY = 'locknote-editor-show-line-numbers';/.test(editorSource), true);
-  assert.equal(/const \[showLineNumbers, setShowLineNumbers\] = useState\(true\)/.test(editorSource), true);
-  assert.equal(/const editorLineNumbers = content\.split\('\\n'\)/.test(editorSource), true);
-  assert.equal(/setShowLineNumbers\(saved !== 'false'\)/.test(editorSource), true);
-  assert.equal(/window\.addEventListener\(LINE_NUMBERS_CHANGE_EVENT, readLineNumberPreference\)/.test(editorSource), true);
-  assert.equal(/aria-hidden="true"[\s\S]*\{editorLineNumbers\.map/.test(editorSource), true);
+test('note editor block handle follows rendered WYSIWYG block geometry', () => {
+  assert.equal(editorSource.includes('onBlockGeometryChange'), true);
+  assert.equal(editorSource.includes('activeBlockGeometry'), true);
+  assert.equal(editorSource.includes('deleteCurrentBlock'), true);
+  assert.equal(editorSource.includes('getCurrentBlockMarkdown'), true);
+  assert.equal(editorSource.includes('insertParagraphBelow'), true);
+  // Source-line fixed-height gutter must not drive the block handle anymore.
+  assert.equal(/editorLineNumbers\.map/.test(editorSource), false);
+  assert.equal(/LINE_NUMBERS_STORAGE_KEY/.test(editorSource), false);
+  assert.equal(/showLineNumbers/.test(editorSource), false);
+  const wysiwyg = readFileSync('src/components/NoteWysiwygEditor.tsx', 'utf8');
+  assert.equal(wysiwyg.includes(".cm-line"), true);
+  assert.equal(wysiwyg.includes('firstLine'), true);
 });
 
 test('split editor uses an explicit two column workspace that can shrink', () => {
   assert.equal(/variant === 'modal' \? 'flex h-full min-h-0 min-w-0' : 'flex-1 flex min-h-0 min-w-0 overflow-hidden'/.test(editorSource), true);
-  // main 改为纵向 flex 以容纳顶部的"无法解密"告警条，内部内容区仍保持横向可收缩。
   assert.equal(/<main className="min-w-0 flex-1 flex flex-col overflow-hidden">/.test(mainLayoutSource), true);
   assert.equal(/<div className="min-w-0 flex-1 flex overflow-hidden">/.test(mainLayoutSource), true);
   assert.equal(/<div className="flex min-w-0 flex-1 overflow-hidden">/.test(mainLayoutSource), true);
@@ -44,27 +49,16 @@ test('split editor uses an explicit two column workspace that can shrink', () =>
   assert.equal(/data-editor-pane="markdown"/.test(editorSource), true);
   assert.equal(/data-editor-pane="preview"/.test(editorSource), true);
   assert.equal(/editorMode === 'split' \? 'min-w-0 border-r border-gray-100' : 'min-w-0 flex-1'/.test(editorSource), true);
-  assert.equal(/className=\{`min-w-0 flex-1 resize-none/.test(editorSource), true);
+  assert.equal(editorSource.includes('<NoteWysiwygEditor'), true);
+  assert.equal(editorSource.includes('data-editor-pane="markdown"'), true);
 });
 
-test('markdown toolbar ends with a line number toggle action', () => {
-  assert.equal(/import \{[\s\S]*Pilcrow[\s\S]*\} from 'lucide-react';/.test(editorSource), true);
-  assert.equal(/const persistShowLineNumbers = \(value: boolean\) => \{/.test(editorSource), true);
-  assert.equal(/setShowLineNumbers\(value\)/.test(editorSource), true);
-  assert.equal(/localStorage\.setItem\(LINE_NUMBERS_STORAGE_KEY, value \? 'true' : 'false'\)/.test(editorSource), true);
-
-  const toolbarStart = editorSource.indexOf('{markdownActions.map((action, index) => (');
-  const toolbarEnd = editorSource.indexOf('</div>', toolbarStart);
-  const toolbarSource = editorSource.slice(toolbarStart, toolbarEnd);
-  assert.equal(toolbarSource.includes('onClick={() => persistShowLineNumbers(!showLineNumbers)}'), true);
-  assert.equal(toolbarSource.includes('title={t.settings.showLineNumbers}'), true);
-  assert.equal(toolbarSource.lastIndexOf('Pilcrow') > toolbarSource.lastIndexOf('{markdownActions.map'), true);
-});
-
-test('line number setting is localized in all supported languages', () => {
-  assert.equal(/showLineNumbers:\s*'显示行号'/.test(zhCNSource), true);
-  assert.equal(/showLineNumbers:\s*'顯示行號'/.test(zhTWSource), true);
-  assert.equal(/showLineNumbers:\s*'Show line numbers'/.test(enUSSource), true);
+test('markdown toolbar no longer exposes a dead source line-number toggle', () => {
+  assert.equal(editorSource.includes('<NoteMarkdownToolbar'), true);
+  assert.equal(editorSource.includes('onToggleLineNumbers'), false);
+  const toolbarComponent = readFileSync('src/components/NoteMarkdownToolbar.tsx', 'utf8');
+  assert.equal(toolbarComponent.includes('onToggleLineNumbers'), false);
+  assert.equal(toolbarComponent.includes('showLineNumbers'), false);
 });
 
 test('note editor limits long titles and scales the title font by length', () => {
@@ -84,14 +78,16 @@ test('editor undo shortcut falls back to native undo when no internal snapshot i
   const shortcutStart = editorSource.indexOf('const handleEditorUndoShortcut = ');
   const shortcutEnd = editorSource.indexOf('const handleTitleKeyDown', shortcutStart);
   const shortcutSource = editorSource.slice(shortcutStart, shortcutEnd);
+  const undoBranchStart = shortcutSource.indexOf("key === 'z' && !event.shiftKey");
+  const undoBranch = shortcutSource.slice(undoBranchStart);
 
-  assert.equal(/const didUndo = undoLastEdit\(event\.currentTarget\);/.test(shortcutSource), true);
-  assert.equal(/if \(!didUndo\) return false;/.test(shortcutSource), true);
+  assert.equal(/const didUndo = undoLastEdit\(event\.currentTarget\);/.test(undoBranch), true);
+  assert.equal(/if \(!didUndo\) return false;/.test(undoBranch), true);
   assert.equal(
-    shortcutSource.indexOf('undoLastEdit(event.currentTarget)') < shortcutSource.indexOf('event.preventDefault()'),
+    undoBranch.indexOf('undoLastEdit(event.currentTarget)') < undoBranch.indexOf('event.preventDefault()'),
     true,
   );
-  assert.equal(shortcutSource.includes('return undoLastEdit(event.currentTarget);'), false);
+  assert.equal(undoBranch.includes('return undoLastEdit(event.currentTarget);'), false);
 });
 
 test('history versions open in a right drawer with a scrollable list', () => {
@@ -186,3 +182,32 @@ test('split editor gives both panes a shrinkable grid row and independent scroll
   assert.equal(/className={`flex min-h-0 flex-col overflow-hidden \$\{editorMode === 'split'/.test(editorSource), true);
   assert.equal(/className="min-h-0 flex-1 px-6 py-4 markdown-preview overflow-y-auto"/.test(editorSource), true);
 });
+
+test('wysiwyg enter starts a plain paragraph and toolbar formats toggle', () => {
+  const wysiwyg = readFileSync('src/components/NoteWysiwygEditor.tsx', 'utf8');
+  const toolbar = readFileSync('src/components/NoteMarkdownToolbar.tsx', 'utf8');
+  const rich = readFileSync('src/markdownRichFormat.ts', 'utf8');
+  assert.equal(wysiwyg.includes('INSERT_PARAGRAPH_COMMAND'), true);
+  assert.equal(wysiwyg.includes('$plainifyElement'), true);
+  assert.equal(wysiwyg.includes('FORMAT_TEXT_COMMAND'), true);
+  assert.equal(wysiwyg.includes('$unwrapMatchingInlineWrap'), true);
+  assert.equal(toolbar.includes('onMouseDown={(event) => event.preventDefault()}'), true);
+  assert.equal(rich.includes('toggleClassWrap'), true);
+  assert.equal(rich.includes('unwrapClassWrap'), true);
+  assert.equal(rich.includes('clearClassWrap'), true);
+});
+
+test('wysiwyg cleans composition gaps on bold and ships code-block format control', () => {
+  const wysiwyg = readFileSync('src/components/NoteWysiwygEditor.tsx', 'utf8');
+  const codeEditor = readFileSync('src/components/LockNoteCodeBlockEditor.tsx', 'utf8');
+  const cleanup = readFileSync('src/compositionTextCleanup.ts', 'utf8');
+  const pairs = readFileSync('src/codeBlockPairs.ts', 'utf8');
+  assert.equal(cleanup.includes('stripCompositionGaps'), true);
+  assert.equal(wysiwyg.includes('stripCompositionGaps'), true);
+  assert.equal(wysiwyg.includes('$cleanAndMergeTextTree'), true);
+  assert.equal(wysiwyg.includes('LockNoteCodeBlockEditor'), true);
+  assert.equal(codeEditor.includes('formatCodeBlock'), true);
+  assert.equal(codeEditor.includes('codeBlockPairExtensions'), true);
+  assert.equal(pairs.includes('htmlTagAutoClose'), true);
+});
+

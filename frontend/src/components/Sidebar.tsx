@@ -1,4 +1,4 @@
-import { FileText, Search, Settings, Lock, Clock, CheckSquare, Image as ImageIcon, CalendarDays } from 'lucide-react';
+import { FileText, Search, Settings, Lock, Clock, CheckSquare, Image as ImageIcon, CalendarDays, KeyRound } from 'lucide-react';
 import { useStore, ViewType } from '../store';
 import { useI18n } from '../i18n';
 import * as App from '../../wailsjs/go/main/App';
@@ -27,6 +27,7 @@ export function Sidebar() {
     { id: 'recent', icon: <Clock className="w-6 h-6" />, label: t.sidebar.recent },
     { id: 'search', icon: <Search className="w-6 h-6" />, label: t.sidebar.search },
     { id: 'todos', icon: <CheckSquare className="w-6 h-6" />, label: t.sidebar.todos },
+    { id: 'credentials', icon: <KeyRound className="w-6 h-6" />, label: t.sidebar.credentials },
     { id: 'calendar', icon: <CalendarDays className="w-6 h-6" />, label: t.sidebar.calendar },
     { id: 'images', icon: <ImageIcon className="w-6 h-6" />, label: t.sidebar.images },
     { id: 'settings', icon: <Settings className="w-6 h-6" />, label: t.sidebar.settings },
@@ -35,6 +36,10 @@ export function Sidebar() {
   const handleLock = async () => {
     try {
       await runAfterEditorSave(async () => {
+        const status = await App.GetPasswordLockStatus();
+        if (status.disabled) {
+          return;
+        }
         await App.Lock();
         setUnlocked(false);
       });

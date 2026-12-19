@@ -56,6 +56,133 @@ export namespace core {
 
 }
 
+export namespace credentials {
+	
+	export class CreateCredentialInput {
+	    type: string;
+	    name: string;
+	    account: string;
+	    password: string;
+	    notes: string;
+	    modelName: string;
+	    role: string;
+	    parentId: string;
+	    parentLabel: string;
+	    mainAccountId: string;
+	    phone: string;
+	    docUrl: string;
+	    curlExample: string;
+	    link: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CreateCredentialInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.type = source["type"];
+	        this.name = source["name"];
+	        this.account = source["account"];
+	        this.password = source["password"];
+	        this.notes = source["notes"];
+	        this.modelName = source["modelName"];
+	        this.role = source["role"];
+	        this.parentId = source["parentId"];
+	        this.parentLabel = source["parentLabel"];
+	        this.mainAccountId = source["mainAccountId"];
+	        this.phone = source["phone"];
+	        this.docUrl = source["docUrl"];
+	        this.curlExample = source["curlExample"];
+	        this.link = source["link"];
+	    }
+	}
+	export class Credential {
+	    id: string;
+	    type: string;
+	    name: string;
+	    account: string;
+	    password: string;
+	    notes: string;
+	    modelName: string;
+	    role: string;
+	    parentId: string;
+	    parentLabel: string;
+	    mainAccountId: string;
+	    phone: string;
+	    docUrl: string;
+	    curlExample: string;
+	    link: string;
+	    createdAt: string;
+	    updatedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Credential(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.type = source["type"];
+	        this.name = source["name"];
+	        this.account = source["account"];
+	        this.password = source["password"];
+	        this.notes = source["notes"];
+	        this.modelName = source["modelName"];
+	        this.role = source["role"];
+	        this.parentId = source["parentId"];
+	        this.parentLabel = source["parentLabel"];
+	        this.mainAccountId = source["mainAccountId"];
+	        this.phone = source["phone"];
+	        this.docUrl = source["docUrl"];
+	        this.curlExample = source["curlExample"];
+	        this.link = source["link"];
+	        this.createdAt = source["createdAt"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	}
+	export class UpdateCredentialInput {
+	    id: string;
+	    type: string;
+	    name: string;
+	    account: string;
+	    password: string;
+	    notes: string;
+	    modelName: string;
+	    role: string;
+	    parentId: string;
+	    parentLabel: string;
+	    mainAccountId: string;
+	    phone: string;
+	    docUrl: string;
+	    curlExample: string;
+	    link: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new UpdateCredentialInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.type = source["type"];
+	        this.name = source["name"];
+	        this.account = source["account"];
+	        this.password = source["password"];
+	        this.notes = source["notes"];
+	        this.modelName = source["modelName"];
+	        this.role = source["role"];
+	        this.parentId = source["parentId"];
+	        this.parentLabel = source["parentLabel"];
+	        this.mainAccountId = source["mainAccountId"];
+	        this.phone = source["phone"];
+	        this.docUrl = source["docUrl"];
+	        this.curlExample = source["curlExample"];
+	        this.link = source["link"];
+	    }
+	}
+
+}
+
 export namespace database {
 	
 	export class Settings {
@@ -72,6 +199,71 @@ export namespace database {
 	        this.autoLockMinutes = source["autoLockMinutes"];
 	        this.lockOnMinimize = source["lockOnMinimize"];
 	        this.lockOnSleep = source["lockOnSleep"];
+	    }
+	}
+
+}
+
+export namespace main {
+	
+	export class PasswordLockResult {
+	    success: boolean;
+	    code: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PasswordLockResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.success = source["success"];
+	        this.code = source["code"];
+	    }
+	}
+	export class PasswordLockStatus {
+	    supported: boolean;
+	    disabled: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new PasswordLockStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.supported = source["supported"];
+	        this.disabled = source["disabled"];
+	    }
+	}
+	export class TouchIDStatus {
+	    supported: boolean;
+	    available: boolean;
+	    lockout: boolean;
+	    enabled: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new TouchIDStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.supported = source["supported"];
+	        this.available = source["available"];
+	        this.lockout = source["lockout"];
+	        this.enabled = source["enabled"];
+	    }
+	}
+	export class TouchIDUnlockResult {
+	    success: boolean;
+	    code: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new TouchIDUnlockResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.success = source["success"];
+	        this.code = source["code"];
 	    }
 	}
 

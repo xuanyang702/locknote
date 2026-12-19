@@ -7,6 +7,7 @@ package main
 import (
 	"errors"
 	"locknote/internal/attachments"
+	"locknote/internal/credentials"
 	"locknote/internal/database"
 	"locknote/internal/fsutil"
 	"locknote/internal/markdown"
@@ -372,6 +373,56 @@ func (a *App) DeleteTodoSubtask(id string) error {
 
 	a.UpdateActivity()
 	return c.Todos().DeleteSubtask(id)
+}
+
+func (a *App) ListCredentials() ([]*credentials.Credential, error) {
+	c, coreErr := a.coreOrErr()
+	if coreErr != nil {
+		return nil, coreErr
+	}
+
+	a.UpdateActivity()
+	return c.Credentials().List()
+}
+
+func (a *App) GetCredential(id string) (*credentials.Credential, error) {
+	c, coreErr := a.coreOrErr()
+	if coreErr != nil {
+		return nil, coreErr
+	}
+
+	a.UpdateActivity()
+	return c.Credentials().Get(id)
+}
+
+func (a *App) CreateCredential(input credentials.CreateCredentialInput) (*credentials.Credential, error) {
+	c, coreErr := a.coreOrErr()
+	if coreErr != nil {
+		return nil, coreErr
+	}
+
+	a.UpdateActivity()
+	return c.Credentials().Create(input)
+}
+
+func (a *App) UpdateCredential(input credentials.UpdateCredentialInput) (*credentials.Credential, error) {
+	c, coreErr := a.coreOrErr()
+	if coreErr != nil {
+		return nil, coreErr
+	}
+
+	a.UpdateActivity()
+	return c.Credentials().Update(input)
+}
+
+func (a *App) DeleteCredential(id string) error {
+	c, coreErr := a.coreOrErr()
+	if coreErr != nil {
+		return coreErr
+	}
+
+	a.UpdateActivity()
+	return c.Credentials().Delete(id)
 }
 
 func (a *App) GetSettings() (*database.Settings, error) {

@@ -1,11 +1,28 @@
 import { indexMarkdownHeadings } from '../markdownHeadings';
-import { useId, useState, useLayoutEffect, useEffect, useCallback, useRef, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent, type ImgHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type ComponentProps, type UIEvent as ReactUIEvent } from 'react';
-import { Eye, Edit3, Columns, Tag, History, Download, X, Plus, Check, ZoomIn, ZoomOut, ChevronUp, ChevronDown, Bold, Italic, Heading1, Heading2, List, ListOrdered, Quote, Code, Link2, Image as ImageIcon, Pilcrow, Copy, Scissors, Clipboard, ListTree, PanelRightClose } from 'lucide-react';
+import { useId, useState, useLayoutEffect, useEffect, useCallback, useRef, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent, type ImgHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type CSSProperties, type ComponentProps, type UIEvent as ReactUIEvent } from 'react';
+import { Eye, Edit3, Columns, Tag, History, Download, X, Plus, Check, ZoomIn, ZoomOut, ChevronUp, ChevronDown, Bold, Italic, Heading1, List, Copy, Scissors, Clipboard, ListTree, PanelRightClose, GripVertical, Trash2, Indent, SquareStack, Image as ImageIcon } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import type { Components, ExtraProps } from 'react-markdown';
 import { MermaidDiagram } from './MermaidDiagram';
 import { remarkFlowchartFences } from '../mermaid';
 import remarkGfm from 'remark-gfm';
+import rehypeRaw from 'rehype-raw';
+import rehypeSanitize from 'rehype-sanitize';
+import { NoteMarkdownToolbar } from './NoteMarkdownToolbar';
+import { NoteWysiwygEditor, type NoteWysiwygHandle, type BlockGeometry } from './NoteWysiwygEditor';
+import { noteSanitizeSchema } from '../noteSanitizeSchema';
+import {
+  type BlockKind,
+  convertLinesToBlock,
+  deleteSelectedLines,
+  insertDividerMarkdown,
+  insertLineBelow,
+  wrapAlignment,
+  clearClassWrap,
+  toggleClassWrap,
+  wrapStrike,
+  wrapUnderline,
+} from '../markdownRichFormat';
 import { useStore, EditorMode } from '../store';
 import { formatMessage, useI18n } from '../i18n';
 import { attachmentMarkdown, fileToDataURL, markdownUrlTransform, parseAttachmentId } from '../imageAttachments';
@@ -17,8 +34,6 @@ import * as App from '../../wailsjs/go/main/App';
 import { BrowserOpenURL, ClipboardGetText, ClipboardSetText } from '../../wailsjs/runtime/runtime';
 
 const FONT_SCALE_STORAGE_KEY = 'locknote-editor-font-scale';
-const LINE_NUMBERS_STORAGE_KEY = 'locknote-editor-show-line-numbers';
-const LINE_NUMBERS_CHANGE_EVENT = 'locknote-editor-show-line-numbers-change';
 const MAX_TITLE_LENGTH = 80;
 const HISTORY_BATCH_SIZE = 8;
 const MIN_FONT_SCALE = 0.8;
@@ -95,7 +110,30 @@ function ContextMenuDivider() {
   return <div className="my-1 h-px bg-gray-100" />;
 }
 
-function AttachmentImage({ src, alt, title }: ImgHTMLAttributes<HTMLImageElement>) {
+/** Parse a stored image dimension (HTML width/height attribute) into pixels. */
+function parseImageDimension(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : null;
+  if (typeof value !== 'string') return null;
+  const match = value.trim().match(/^(\d+(?:\.\d+)?)(px)?$/);
+  if (!match) return null;
+  const parsed = Number(match[1]);
+  return parsed > 0 ? parsed : null;
+}
+
+function AttachmentImage({ src, alt, title, width, height }: ImgHTMLAttributes<HTMLImageElement>) {
+  // Wide default images (wider than the preview at 300px tall) are shown at full width
+  // with automatic height so they keep their aspect ratio instead of being distorted.
+  const [previewDefaultStyle, setPreviewDefaultStyle] = useState<CSSProperties | undefined>(undefined);
+  const fitPreviewDefaultImage = useCallback((img: HTMLImageElement | null) => {
+    if (!img || !img.naturalWidth || !img.naturalHeight) return;
+    const available = img.parentElement?.clientWidth ?? 0;
+    if (!available) return;
+    const wide = (img.naturalWidth / img.naturalHeight) * 300 > available;
+    setPreviewDefaultStyle((prev) => {
+      if (wide) return prev?.width === '100%' ? prev : { width: '100%', height: 'auto' };
+      return prev === undefined ? prev : undefined;
+    });
+  }, []);
   const attachmentId = parseAttachmentId(src);
   const [resolvedSrc, setResolvedSrc] = useState<string | null>(attachmentId ? null : src ?? null);
 
@@ -127,6 +165,21 @@ function AttachmentImage({ src, alt, title }: ImgHTMLAttributes<HTMLImageElement
     };
   }, [attachmentId, src]);
 
+  const [previewImageEl, setPreviewImageEl] = useState<HTMLImageElement | null>(null);
+  useEffect(() => {
+    if (!previewImageEl) return;
+    const fit = () => fitPreviewDefaultImage(previewImageEl);
+    fit();
+    previewImageEl.addEventListener('load', fit);
+    const parent = previewImageEl.parentElement;
+    const observer = typeof ResizeObserver !== 'undefined' && parent ? new ResizeObserver(fit) : null;
+    if (observer && parent) observer.observe(parent);
+    return () => {
+      previewImageEl.removeEventListener('load', fit);
+      observer?.disconnect();
+    };
+  }, [previewImageEl, resolvedSrc, fitPreviewDefaultImage]);
+
   if (!resolvedSrc) {
     return (
       <span className="inline-flex min-h-[5rem] min-w-[8rem] items-center justify-center rounded-lg border border-dashed border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-400">
@@ -135,12 +188,28 @@ function AttachmentImage({ src, alt, title }: ImgHTMLAttributes<HTMLImageElement
     );
   }
 
+  // Images resized by dragging in the editor are stored as <img width height>.
+  // Show them at that size; everything else uses the default 300px height (see index.css).
+  const storedWidth = parseImageDimension(width);
+  const storedHeight = parseImageDimension(height);
+  const resized = storedWidth !== null || storedHeight !== null;
+  const sizeStyle: CSSProperties = {};
+  if (storedWidth !== null) sizeStyle.width = `${storedWidth}px`;
+  if (storedHeight !== null) sizeStyle.height = `${storedHeight}px`;
+  if (storedWidth !== null && storedHeight === null) sizeStyle.height = 'auto';
+  if (storedHeight !== null && storedWidth === null) sizeStyle.width = 'auto';
+
   return (
     <img
       src={resolvedSrc}
       alt={alt ?? ''}
       title={title}
-      className="my-3 max-h-[520px] max-w-full rounded-lg border border-gray-100 object-contain"
+      width={storedWidth ?? undefined}
+      height={storedHeight ?? undefined}
+      data-ln-img-sized={resized ? 'true' : undefined}
+      style={resized ? sizeStyle : previewDefaultStyle}
+      ref={resized ? undefined : setPreviewImageEl}
+      className={`my-3 max-w-full rounded-lg border border-gray-100 object-contain${resized ? '' : ' ln-note-image-default'}`}
     />
   );
 }
@@ -173,6 +242,18 @@ const markdownComponents: Components = {
   ),
   img: AttachmentImage,
   pre: PreviewCodeBlock,
+  u: ({ children, ...props }) => <u {...props}>{children}</u>,
+  mark: ({ children, className, ...props }) => <mark className={className} {...props}>{children}</mark>,
+  span: ({ children, className, ...props }) => <span className={className} {...props}>{children}</span>,
+  div: ({ children, className, ...props }) => <div className={className} {...props}>{children}</div>,
+  details: ({ children, className, ...props }) => <details className={className} {...props}>{children}</details>,
+  summary: ({ children, className, ...props }) => <summary className={className} {...props}>{children}</summary>,
+  input: (props) => {
+    if (props.type === 'checkbox') {
+      return <input type="checkbox" checked={Boolean(props.checked)} disabled readOnly className="mr-2 align-middle" />;
+    }
+    return null;
+  },
 };
 
 function PreviewMarkdown({ markdown, fontSize, compact = false }: { markdown: string; fontSize: string; compact?: boolean }) {
@@ -254,6 +335,7 @@ function PreviewMarkdown({ markdown, fontSize, compact = false }: { markdown: st
       <article ref={articleRef} className="min-w-0 flex-1">
         <ReactMarkdown
           remarkPlugins={[remarkGfm, remarkFlowchartFences]}
+          rehypePlugins={[rehypeRaw, [rehypeSanitize, noteSanitizeSchema]]}
           components={markdownComponents}
           urlTransform={markdownUrlTransform}
         >
@@ -369,9 +451,11 @@ export function NoteEditor({
   const [pendingTextFile, setPendingTextFile] = useState<PendingTextFile | null>(null);
   const [encodingMenuOpen, setEncodingMenuOpen] = useState(false);
   const [fontScale, setFontScale] = useState(1);
-  const [showMarkdownToolbar, setShowMarkdownToolbar] = useState(false);
-  const [showLineNumbers, setShowLineNumbers] = useState(true);
+  const [showMarkdownToolbar, setShowMarkdownToolbar] = useState(true);
   const [contextMenu, setContextMenu] = useState<EditorContextMenu | null>(null);
+  const [blockMenu, setBlockMenu] = useState<{ x: number; y: number; submenu: 'root' | 'convert' } | null>(null);
+  const [activeBlockGeometry, setActiveBlockGeometry] = useState<BlockGeometry | null>(null);
+  const editorSurfaceRef = useRef<HTMLDivElement | null>(null);
   const [draftNoteId, setDraftNoteId] = useState<string | undefined>();
   const latestDraftRef = useRef({ selectedNote, title, content });
   latestDraftRef.current = { selectedNote, title, content };
@@ -381,13 +465,16 @@ export function NoteEditor({
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const contentTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const wysiwygRef = useRef<NoteWysiwygHandle | null>(null);
+  const lastWysiwygMarkdownRef = useRef('');
   const previewScrollRef = useRef<HTMLDivElement | null>(null);
   const scrollSyncRef = useRef<{ source: ScrollSyncSource | null; at: number }>({ source: null, at: 0 });
   const encodingTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const lineNumbersRef = useRef<HTMLDivElement | null>(null);
   const contextMenuTargetRef = useRef<EditableContextTarget | null>(null);
   const undoStackRef = useRef<EditorSnapshot[]>([]);
+  const redoStackRef = useRef<EditorSnapshot[]>([]);
   const undoNoteIdRef = useRef(selectedNote?.id);
+  const blockMenuRef = useRef<HTMLDivElement | null>(null);
   const previousCloseRequestTokenRef = useRef(closeRequestToken);
 
   useLayoutEffect(() => {
@@ -418,6 +505,7 @@ export function NoteEditor({
   useLayoutEffect(() => {
     if (undoNoteIdRef.current !== selectedNote?.id) {
       undoStackRef.current = [];
+      redoStackRef.current = [];
       undoNoteIdRef.current = selectedNote?.id;
     }
     if (selectedNote) {
@@ -435,18 +523,30 @@ export function NoteEditor({
     setPendingTextFile(null);
   }, [selectedNote?.id]);
 
+
+  useEffect(() => {
+    const surface = wysiwygRef.current;
+    if (!surface) return;
+    if (content === lastWysiwygMarkdownRef.current) return;
+    lastWysiwygMarkdownRef.current = content;
+    surface.setMarkdown(content);
+  }, [content, selectedNote?.id]);
+
   const pushUndoSnapshot = () => {
     const snapshot: EditorSnapshot = { title, content };
     const stack = undoStackRef.current;
     const last = stack[stack.length - 1];
     if (last && last.title === snapshot.title && last.content === snapshot.content) return;
     undoStackRef.current = [...stack.slice(-49), snapshot];
+    redoStackRef.current = [];
   };
 
-  const undoLastEdit = (target: EditableContextTarget | null) => {
+  const captureCurrentSnapshot = (): EditorSnapshot => ({ title, content });
+
+  const undoLastEdit = (target: EditableContextTarget | null = contentTextareaRef.current) => {
     const previous = undoStackRef.current.pop();
     if (!previous) return false;
-
+    redoStackRef.current = [...redoStackRef.current.slice(-49), captureCurrentSnapshot()];
     setTitle(previous.title);
     setContent(previous.content);
     if (target) {
@@ -456,17 +556,43 @@ export function NoteEditor({
     return true;
   };
 
-  const handleEditorUndoShortcut = (event: ReactKeyboardEvent<EditableContextTarget>) => {
-    const isUndoShortcut =
-      (event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z';
-    if (!isUndoShortcut) return false;
-
-    const didUndo = undoLastEdit(event.currentTarget);
-    if (!didUndo) return false;
-
-    event.preventDefault();
+  const redoLastEdit = (target: EditableContextTarget | null = contentTextareaRef.current) => {
+    const next = redoStackRef.current.pop();
+    if (!next) return false;
+    undoStackRef.current = [...undoStackRef.current.slice(-49), captureCurrentSnapshot()];
+    setTitle(next.title);
+    setContent(next.content);
+    if (target) {
+      const nextValue = target === titleInputRef.current ? next.title : next.content;
+      restoreEditableSelection(target, nextValue.length, nextValue.length);
+    }
     return true;
   };
+
+  const handleEditorUndoShortcut = (event: ReactKeyboardEvent<EditableContextTarget>) => {
+    const key = event.key.toLowerCase();
+    const mod = event.metaKey || event.ctrlKey;
+    if (mod && key === 'z' && event.shiftKey) {
+      const didRedo = redoLastEdit(event.currentTarget);
+      if (!didRedo) return false;
+      event.preventDefault();
+      return true;
+    }
+    if (mod && key === 'z' && !event.shiftKey) {
+      const didUndo = undoLastEdit(event.currentTarget);
+      if (!didUndo) return false;
+      event.preventDefault();
+      return true;
+    }
+    if (mod && key === 'y') {
+      const didRedo = redoLastEdit(event.currentTarget);
+      if (!didRedo) return false;
+      event.preventDefault();
+      return true;
+    }
+    return false;
+  };
+
 
   const handleTitleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (handleEditorUndoShortcut(event)) return;
@@ -493,40 +619,6 @@ export function NoteEditor({
     }
   }, [fontScale]);
 
-  useEffect(() => {
-    const readLineNumberPreference = () => {
-      try {
-        const saved = localStorage.getItem(LINE_NUMBERS_STORAGE_KEY);
-        setShowLineNumbers(saved !== 'false');
-      } catch {
-        setShowLineNumbers(true);
-      }
-    };
-
-    readLineNumberPreference();
-
-    const handleStorage = (event: StorageEvent) => {
-      if (event.key === LINE_NUMBERS_STORAGE_KEY) {
-        readLineNumberPreference();
-      }
-    };
-    window.addEventListener('storage', handleStorage);
-    window.addEventListener(LINE_NUMBERS_CHANGE_EVENT, readLineNumberPreference);
-    return () => {
-      window.removeEventListener('storage', handleStorage);
-      window.removeEventListener(LINE_NUMBERS_CHANGE_EVENT, readLineNumberPreference);
-    };
-  }, []);
-
-  const persistShowLineNumbers = (value: boolean) => {
-    setShowLineNumbers(value);
-    try {
-      localStorage.setItem(LINE_NUMBERS_STORAGE_KEY, value ? 'true' : 'false');
-      window.dispatchEvent(new Event(LINE_NUMBERS_CHANGE_EVENT));
-    } catch {
-      // ignore localStorage write errors
-    }
-  };
 
   useEffect(() => {
     if (!showTagMenu) return;
@@ -926,6 +1018,12 @@ export function NoteEditor({
   };
 
   const applyMarkdown = (before: string, after = '', placeholder = '') => {
+    const surface = wysiwygRef.current;
+    if (surface) {
+      const selected = surface.getSelectionMarkdown();
+      surface.insertMarkdown(`${before}${selected || placeholder}${after}`);
+      return;
+    }
     const textarea = contentTextareaRef.current;
     if (!textarea) return;
 
@@ -947,9 +1045,252 @@ export function NoteEditor({
     });
   };
 
-  const insertMarkdownAtCursor = (markdown: string) => {
+  const replaceSelectionOrPlaceholder = (builder: (selected: string) => string, placeholder = '') => {
+    const surface = wysiwygRef.current;
+    if (surface) {
+      surface.wrapSelectionHtml(builder, placeholder);
+      return;
+    }
     const textarea = contentTextareaRef.current;
+    if (!textarea) return;
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    const selected = content.slice(start, end);
+    const insertText = builder(selected || placeholder);
+    textarea.focus();
+    textarea.setRangeText(insertText, start, end, 'select');
+    pushUndoSnapshot();
+    setContent(textarea.value);
+    requestAnimationFrame(() => {
+      textarea.focus();
+      textarea.setSelectionRange(start, start + insertText.length);
+    });
+  };
+
+  const replaceSelectedLines = (mapper: (lines: string[]) => string) => {
+    const surface = wysiwygRef.current;
+    if (surface) {
+      const selected = surface.getSelectionMarkdown();
+      const nextBlock = mapper((selected || '').split('\n'));
+      surface.insertMarkdown(nextBlock);
+      return;
+    }
+    const textarea = contentTextareaRef.current;
+    if (!textarea) return;
+    const { value, selectionStart, selectionEnd } = textarea;
+    const { lineStart, lineEnd } = getSelectedLineRange(value, selectionStart, selectionEnd);
+    const selectedBlock = value.slice(lineStart, lineEnd);
+    const nextBlock = mapper(selectedBlock.split('\n'));
+    const nextValue = value.slice(0, lineStart) + nextBlock + value.slice(lineEnd);
+    updateTextareaValue(textarea, nextValue, lineStart, lineStart + nextBlock.length);
+  };
+
+  const convertCurrentBlock = (kind: BlockKind) => {
+    const surface = wysiwygRef.current;
+    if (surface) {
+      surface.convertBlock(kind);
+      setBlockMenu(null);
+      return;
+    }
+    replaceSelectedLines((lines) => convertLinesToBlock(lines, kind));
+    setBlockMenu(null);
+  };
+
+  const handleInlineWrap = (kind: 'bold' | 'italic' | 'strike' | 'underline' | 'code') => {
+    const surface = wysiwygRef.current;
+    if (surface) {
+      if (kind === 'bold') surface.applyTextFormat('bold');
+      else if (kind === 'italic') surface.applyTextFormat('italic');
+      else if (kind === 'strike') surface.applyTextFormat('strikethrough');
+      else if (kind === 'underline') surface.applyTextFormat('underline');
+      else surface.applyTextFormat('code');
+      return;
+    }
+    if (kind === 'bold') applyMarkdown('**', '**', '粗体');
+    else if (kind === 'italic') applyMarkdown('*', '*', '斜体');
+    else if (kind === 'strike') replaceSelectionOrPlaceholder((text) => wrapStrike(text), '删除线');
+    else if (kind === 'underline') replaceSelectionOrPlaceholder((text) => wrapUnderline(text), '下划线');
+    else applyMarkdown('`', '`', 'code');
+  };
+
+  const handleToolbarInsert = (kind: 'image' | 'divider' | 'code' | 'highlight' | 'collapse' | 'columns' | 'link') => {
+    if (kind === 'image') {
+      void handleInsertImage();
+      return;
+    }
+    const surface = wysiwygRef.current;
+    if (kind === 'link') {
+      if (surface) {
+        const selected = surface.getSelectionMarkdown() || '链接文字';
+        surface.insertMarkdown('[' + selected + '](https://)');
+        return;
+      }
+      applyMarkdown('[', '](https://)', '链接文字');
+      return;
+    }
+    if (kind === 'divider') {
+      if (surface) {
+        surface.insertDivider();
+        return;
+      }
+      insertMarkdownAtCursor(insertDividerMarkdown().trim());
+      return;
+    }
+    if (kind === 'code' && surface) {
+      surface.insertCodeBlock();
+      return;
+    }
+    convertCurrentBlock(kind === 'code' ? 'code' : kind === 'highlight' ? 'highlight' : kind === 'collapse' ? 'collapse' : 'columns');
+  };
+
+  const handleFontSize = (size: number) => {
+    replaceSelectionOrPlaceholder((text) => toggleClassWrap(text, 'ln-fs-' + String(size)), '文本');
+  };
+
+  const handleTextColor = (className: string) => {
+    if (!className) {
+      replaceSelectionOrPlaceholder((text) => clearClassWrap(text, 'ln-color-'), '文本');
+      return;
+    }
+    replaceSelectionOrPlaceholder((text) => toggleClassWrap(text, className), '文本');
+  };
+
+  const handleHighlightColor = (className: string) => {
+    if (!className) {
+      replaceSelectionOrPlaceholder((text) => clearClassWrap(text, 'ln-bg-', 'mark'), '高亮');
+      return;
+    }
+    replaceSelectionOrPlaceholder((text) => toggleClassWrap(text, className, 'mark'), '高亮');
+  };
+
+  const handleAlign = (className: string) => {
+    const surface = wysiwygRef.current;
+    if (surface) {
+      const selected = surface.getSelectionMarkdown() || '文本';
+      surface.insertMarkdown(wrapAlignment(selected, className));
+      return;
+    }
+    replaceSelectedLines((lines) => wrapAlignment(lines.join('\n'), className));
+  };
+
+  const handleListAction = (kind: 'bullet' | 'ordered' | 'task' | 'quote') => {
+    const surface = wysiwygRef.current;
+    if (surface) {
+      surface.applyList(kind);
+      return;
+    }
+    convertCurrentBlock(kind === 'bullet' ? 'bullet' : kind === 'ordered' ? 'ordered' : kind === 'task' ? 'task' : 'quote');
+  };
+
+
+  const openBlockMenuAt = (clientX: number, clientY: number) => {
+    // Select the aligned WYSIWYG block first so convert/delete/copy target it.
+    wysiwygRef.current?.selectCurrentBlock();
+    setBlockMenu({ x: clientX, y: clientY, submenu: 'root' });
+  };
+
+  const handleBlockDelete = () => {
+    const surface = wysiwygRef.current;
+    if (surface) {
+      surface.deleteCurrentBlock();
+      setBlockMenu(null);
+      return;
+    }
+    const textarea = contentTextareaRef.current;
+    if (!textarea) return;
+    const result = deleteSelectedLines(textarea.value, textarea.selectionStart, textarea.selectionEnd);
+    updateTextareaValue(textarea, result.nextValue, result.cursor, result.cursor);
+    setBlockMenu(null);
+  };
+
+  const handleBlockCopy = async () => {
+    const surface = wysiwygRef.current;
+    if (surface) {
+      surface.selectCurrentBlock();
+      const blockMd = surface.getCurrentBlockMarkdown() || surface.getSelectionMarkdown();
+      if (blockMd) await writeTextToClipboard(blockMd);
+      setBlockMenu(null);
+      return;
+    }
+    const textarea = contentTextareaRef.current;
+    if (!textarea) return;
+    const { lineStart, lineEnd } = getSelectedLineRange(textarea.value, textarea.selectionStart, textarea.selectionEnd);
+    await writeTextToClipboard(textarea.value.slice(lineStart, lineEnd));
+    setBlockMenu(null);
+  };
+
+  const handleBlockCut = async () => {
+    const surface = wysiwygRef.current;
+    if (surface) {
+      surface.selectCurrentBlock();
+      const blockMd = surface.getCurrentBlockMarkdown() || surface.getSelectionMarkdown();
+      if (blockMd) await writeTextToClipboard(blockMd);
+      surface.deleteCurrentBlock();
+      setBlockMenu(null);
+      return;
+    }
+    const textarea = contentTextareaRef.current;
+    if (!textarea) return;
+    const { lineStart, lineEnd } = getSelectedLineRange(textarea.value, textarea.selectionStart, textarea.selectionEnd);
+    await writeTextToClipboard(textarea.value.slice(lineStart, lineEnd));
+    handleBlockDelete();
+  };
+
+  const handleBlockInsertBelow = () => {
+    const surface = wysiwygRef.current;
+    if (surface) {
+      surface.insertParagraphBelow();
+      setBlockMenu(null);
+      return;
+    }
+    const textarea = contentTextareaRef.current;
+    if (!textarea) return;
+    const result = insertLineBelow(textarea.value, textarea.selectionStart, textarea.selectionEnd, '');
+    updateTextareaValue(textarea, result.nextValue, result.cursor, result.cursor);
+    setBlockMenu(null);
+  };
+
+  const handleBlockIndent = () => {
+    if (wysiwygRef.current) {
+      wysiwygRef.current.selectCurrentBlock();
+      wysiwygRef.current.indent();
+      setBlockMenu(null);
+      return;
+    }
+    const textarea = contentTextareaRef.current;
+    if (!textarea) return;
+    indentSelectedLines(textarea);
+    setBlockMenu(null);
+  };
+
+  const handleBlockGeometryChange = (geometry: BlockGeometry | null) => {
+    if (!geometry) {
+      setActiveBlockGeometry(null);
+      return;
+    }
+    const pane = editorSurfaceRef.current;
+    if (!pane) {
+      setActiveBlockGeometry(geometry);
+      return;
+    }
+    const paneRect = pane.getBoundingClientRect();
+    // Store pane-relative coordinates so the handle aligns without re-reading layout in render.
+    setActiveBlockGeometry({
+      top: geometry.top - paneRect.top,
+      left: geometry.left - paneRect.left,
+      height: geometry.height,
+      width: geometry.width,
+    });
+  };
+
+  const insertMarkdownAtCursor = (markdown: string) => {
+    const surface = wysiwygRef.current;
     const insertion = content && !content.endsWith('\n') ? `\n${markdown}\n` : `${markdown}\n`;
+    if (surface) {
+      surface.insertMarkdown(insertion);
+      return;
+    }
+    const textarea = contentTextareaRef.current;
     if (!textarea) {
       pushUndoSnapshot();
       setContent((current) => current + insertion);
@@ -1110,7 +1451,7 @@ export function NoteEditor({
     }
   };
 
-  const handleContentPaste = (event: ReactClipboardEvent<HTMLTextAreaElement>) => {
+  const handleContentPaste = (event: ReactClipboardEvent<HTMLElement>) => {
     const imageItem = Array.from(event.clipboardData.items).find((item) => item.type.startsWith('image/'));
     const file = imageItem?.getAsFile();
     if (!file) return;
@@ -1122,7 +1463,7 @@ export function NoteEditor({
     });
   };
 
-  const handleContentDrop = async (event: ReactDragEvent<HTMLTextAreaElement>) => {
+  const handleContentDrop = async (event: ReactDragEvent<HTMLElement>) => {
     const files = Array.from(event.dataTransfer.files);
     if (files.length === 0) return;
     event.preventDefault();
@@ -1214,15 +1555,15 @@ export function NoteEditor({
   // 源码栏是等宽纯文本、预览栏是排版后的富文本，两边高度对不上，
   // 所以用"滚到可滚动范围的百分之几"来对齐，而不是逐行对齐。
   const syncScrollFrom = (source: ScrollSyncSource) => {
-    const textarea = contentTextareaRef.current;
+    const editorScroll = wysiwygRef.current?.getScrollElement() ?? contentTextareaRef.current;
     const preview = previewScrollRef.current;
-    if (!textarea || !preview) return;
+    if (!editorScroll || !preview) return;
 
     const now = performance.now();
     if (shouldIgnoreScrollEcho(scrollSyncRef.current, source, now)) return;
 
-    const from = source === 'editor' ? textarea : preview;
-    const to = source === 'editor' ? preview : textarea;
+    const from = source === 'editor' ? editorScroll : preview;
+    const to = source === 'editor' ? preview : editorScroll;
     const nextScrollTop = computeSyncedScrollTop(from, to);
     if (nextScrollTop === null || Math.abs(to.scrollTop - nextScrollTop) < 1) return;
 
@@ -1230,12 +1571,11 @@ export function NoteEditor({
     to.scrollTop = nextScrollTop;
   };
 
+  void handleContentKeyDown;
+  void handleContentChange;
+
   const handleContentScroll = () => {
-    const textarea = contentTextareaRef.current;
-    const lineNumbers = lineNumbersRef.current;
-    if (textarea && lineNumbers) {
-      lineNumbers.scrollTop = textarea.scrollTop;
-    }
+    wysiwygRef.current?.refreshBlockGeometry();
     if (editorMode === 'split') {
       syncScrollFrom('editor');
     }
@@ -1276,24 +1616,49 @@ export function NoteEditor({
 
   const noteTags = selectedNote?.tags || [];
   const availableTags = allTags.filter((t) => !noteTags.some((nt) => nt.id === t.id));
-  const markdownActions = [
-    { title: t.editor.markdownToolbar.heading1, icon: <Heading1 className="w-4 h-4" />, onClick: () => applyMarkdown('# ', '', t.editor.titlePlaceholder) },
-    { title: t.editor.markdownToolbar.heading2, icon: <Heading2 className="w-4 h-4" />, onClick: () => applyMarkdown('## ', '', t.editor.titlePlaceholder) },
-    { title: t.editor.markdownToolbar.bold, icon: <Bold className="w-4 h-4" />, onClick: () => applyMarkdown('**', '**', 'bold') },
-    { title: t.editor.markdownToolbar.italic, icon: <Italic className="w-4 h-4" />, onClick: () => applyMarkdown('*', '*', 'italic') },
-    { title: t.editor.markdownToolbar.unorderedList, icon: <List className="w-4 h-4" />, onClick: () => applyMarkdown('- ', '', t.noteList.newNote) },
-    { title: t.editor.markdownToolbar.orderedList, icon: <ListOrdered className="w-4 h-4" />, onClick: () => applyMarkdown('1. ', '', t.noteList.newNote) },
-    { title: t.editor.markdownToolbar.quote, icon: <Quote className="w-4 h-4" />, onClick: () => applyMarkdown('> ', '', t.noteList.noContent) },
-    { title: t.editor.markdownToolbar.inlineCode, icon: <Code className="w-4 h-4" />, onClick: () => applyMarkdown('`', '`', 'code') },
-    { title: t.editor.markdownToolbar.link, icon: <Link2 className="w-4 h-4" />, onClick: () => applyMarkdown('[', '](https://)', 'link') },
-    { title: t.editor.markdownToolbar.image, icon: <ImageIcon className="w-4 h-4" />, onClick: handleInsertImage },
-  ];
+  const toolbarLabels = {
+    undo: t.editor.markdownToolbar.undo,
+    redo: t.editor.markdownToolbar.redo,
+    insert: t.editor.markdownToolbar.insert,
+    paragraph: t.editor.markdownToolbar.paragraph,
+    fontSize: t.editor.markdownToolbar.fontSize,
+    bold: t.editor.markdownToolbar.bold,
+    italic: t.editor.markdownToolbar.italic,
+    strikethrough: t.editor.markdownToolbar.strikethrough,
+    underline: t.editor.markdownToolbar.underline,
+    moreText: t.editor.markdownToolbar.moreText,
+    textColor: t.editor.markdownToolbar.textColor,
+    highlight: t.editor.markdownToolbar.highlight,
+    align: t.editor.markdownToolbar.align,
+    unorderedList: t.editor.markdownToolbar.unorderedList,
+    orderedList: t.editor.markdownToolbar.orderedList,
+    indent: t.editor.markdownToolbar.indent,
+    outdent: t.editor.markdownToolbar.outdent,
+    taskList: t.editor.markdownToolbar.taskList,
+    link: t.editor.markdownToolbar.link,
+    quote: t.editor.markdownToolbar.quote,
+    divider: t.editor.markdownToolbar.divider,
+    image: t.editor.markdownToolbar.image,
+    codeBlock: t.editor.markdownToolbar.codeBlock,
+    inlineCode: t.editor.markdownToolbar.inlineCode,
+    highlightBlock: t.editor.markdownToolbar.highlightBlock,
+    collapseBlock: t.editor.markdownToolbar.collapseBlock,
+    columns: t.editor.markdownToolbar.columns,
+    heading1: t.editor.markdownToolbar.heading1,
+    heading2: t.editor.markdownToolbar.heading2,
+    heading3: t.editor.markdownToolbar.heading3,
+    heading4: t.editor.markdownToolbar.heading4,
+    heading5: t.editor.markdownToolbar.heading5,
+    heading6: t.editor.markdownToolbar.heading6,
+    body: t.editor.markdownToolbar.body,
+  };
+
   const titleFontSize = getTitleFontSize(title.length, fontScale);
   const contentFontSize = `${0.875 * fontScale}rem`;
   const previewFontSize = `${1 * fontScale}rem`;
   const fontPercent = `${Math.round(fontScale * 100)}%`;
   const bodyCharacterCount = content.trim().length;
-  const editorLineNumbers = content.split('\n');
+  // Source-line gutter removed: block handle uses rendered WYSIWYG geometry instead.
   const visibleHistory = history.slice(0, visibleHistoryCount);
   const hasMoreHistory = visibleHistoryCount < history.length;
 
@@ -1303,6 +1668,23 @@ export function NoteEditor({
     if (distanceFromBottom > 48 || !hasMoreHistory) return;
     setVisibleHistoryCount((count) => Math.min(count + HISTORY_BATCH_SIZE, history.length));
   };
+
+  useEffect(() => {
+    if (!blockMenu) return;
+    const onDown = (event: MouseEvent) => {
+      if (blockMenuRef.current?.contains(event.target as Node)) return;
+      setBlockMenu(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setBlockMenu(null);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [blockMenu]);
 
   const handleCreateNewNote = async () => {
     try {
@@ -1498,32 +1880,24 @@ export function NoteEditor({
       </div>
 
       {(editorMode === 'edit' || editorMode === 'split') && showMarkdownToolbar && (
-        <div className="px-6 py-2 border-b border-gray-100 flex items-center gap-1 flex-wrap bg-gray-50">
-          {markdownActions.map((action, index) => (
-            <button
-              key={index}
-              onClick={action.onClick}
-              className="p-2 rounded-lg text-gray-600 hover:bg-white hover:text-accent transition-colors border border-transparent hover:border-gray-200"
-              title={action.title}
-              aria-label={action.title}
-            >
-              {action.icon}
-            </button>
-          ))}
-          <button
-            onClick={() => persistShowLineNumbers(!showLineNumbers)}
-            className={`p-2 rounded-lg transition-colors border ${
-              showLineNumbers
-                ? 'border-primary-100 bg-white text-accent'
-                : 'border-transparent text-gray-600 hover:bg-white hover:text-accent hover:border-gray-200'
-            }`}
-            title={t.settings.showLineNumbers}
-            aria-pressed={showLineNumbers}
-          >
-            <Pilcrow className="w-4 h-4" />
-          </button>
-        </div>
+        <NoteMarkdownToolbar
+          labels={toolbarLabels}
+          onUndo={() => { if (wysiwygRef.current) { wysiwygRef.current.undo(); return; } undoLastEdit(contentTextareaRef.current); }}
+          onRedo={() => { if (wysiwygRef.current) { wysiwygRef.current.redo(); return; } redoLastEdit(contentTextareaRef.current); }}
+          onInsertMenu={handleToolbarInsert}
+          onConvertBlock={convertCurrentBlock}
+          onInlineWrap={handleInlineWrap}
+          onFontSize={handleFontSize}
+          onTextColor={handleTextColor}
+          onHighlight={handleHighlightColor}
+          onAlign={handleAlign}
+          onList={handleListAction}
+          onIndent={() => { if (wysiwygRef.current) { wysiwygRef.current.indent(); return; } const ta = contentTextareaRef.current; if (ta) indentSelectedLines(ta); }}
+          onOutdent={() => { if (wysiwygRef.current) { wysiwygRef.current.outdent(); return; } const ta = contentTextareaRef.current; if (ta) outdentSelectedLines(ta); }}
+        />
       )}
+
+
 
       <div
         className={`min-h-0 min-w-0 flex-1 overflow-hidden ${editorMode === 'split' ? 'grid grid-rows-[minmax(0,1fr)]' : 'flex'}`}
@@ -1547,35 +1921,65 @@ export function NoteEditor({
               style={{ fontSize: titleFontSize }}
               placeholder={t.editor.titlePlaceholder}
             />
-            <div className="flex min-h-0 flex-1 overflow-hidden">
-              {showLineNumbers && (
-                <div
-                  ref={lineNumbersRef}
-                  aria-hidden="true"
-                  className="select-none overflow-hidden border-r border-gray-100 bg-gray-50 px-3 py-4 text-right font-mono leading-relaxed text-gray-400"
-                  style={{ fontSize: contentFontSize }}
-                >
-                  {editorLineNumbers.map((_, index) => (
-                    <div key={index} className="min-w-[2.25rem] tabular-nums">
-                      {index + 1}
-                    </div>
-                  ))}
-                </div>
-              )}
-              <textarea
-                ref={contentTextareaRef}
-                value={content}
-                onChange={(e) => handleContentChange(e.target.value)}
-                onKeyDown={handleContentKeyDown}
+                        <div ref={editorSurfaceRef} className="relative flex min-h-0 flex-1 overflow-hidden">
+              <div
+                className="pointer-events-none relative z-10 w-8 shrink-0 overflow-hidden border-r border-gray-100 bg-gray-50"
+                aria-hidden={!activeBlockGeometry}
+              >
+                {activeBlockGeometry && activeBlockGeometry.top + 24 > 0 && (
+                    <button
+                      type="button"
+                      className="pointer-events-auto absolute left-1/2 flex -translate-x-1/2 items-center justify-center rounded p-0.5 text-gray-400 hover:bg-white hover:text-accent"
+                      style={{
+                        top: activeBlockGeometry.top,
+                        // Align with first line of the block (Yuque-style), not mid-height of tall blocks.
+                        height: '1.5rem',
+                        width: '1.5rem',
+                      }}
+                      title={t.editor.blockMenu.open}
+                      aria-label={t.editor.blockMenu.open}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        openBlockMenuAt(rect.right + 4, rect.top);
+                      }}
+                    >
+                      <GripVertical className="h-3.5 w-3.5" />
+                    </button>
+                )}
+              </div>
+              <div
+                className="min-h-0 min-w-0 flex-1 flex flex-col"
                 onPaste={handleContentPaste}
                 onDrop={handleContentDrop}
-                onScroll={handleContentScroll}
                 onDragOver={(event) => event.preventDefault()}
-                className={`min-w-0 flex-1 resize-none py-4 pr-6 focus:outline-none font-mono leading-relaxed ${showLineNumbers ? 'pl-4' : 'px-6'}`}
-                style={{ fontSize: contentFontSize }}
-                placeholder={t.editor.contentPlaceholder}
-              />
+              >
+                <NoteWysiwygEditor
+                  ref={wysiwygRef}
+                  markdown={content}
+                  fontSize={contentFontSize}
+                  lockBlockTracking={Boolean(blockMenu)}
+                  placeholder={t.editor.contentPlaceholder}
+                  onChange={(value, meta) => {
+                    if (meta.initialNormalize) {
+                      lastWysiwygMarkdownRef.current = value;
+                      if (value !== content) {
+                        setContent(value);
+                      }
+                      return;
+                    }
+                    if (value === content) return;
+                    lastWysiwygMarkdownRef.current = value;
+                    // Lexical owns content undo; avoid double snapshot spam on every keystroke.
+                    setContent(value);
+                  }}
+                  onScroll={handleContentScroll}
+                  onBlockGeometryChange={handleBlockGeometryChange}
+                />
+              </div>
             </div>
+
           </div>
         )}
 
@@ -1600,6 +2004,71 @@ export function NoteEditor({
           </div>
         )}
       </div>
+
+            {blockMenu && (
+        <div
+          ref={blockMenuRef}
+          role="menu"
+          className="fixed z-[1000] w-[220px] overflow-hidden rounded-lg border border-gray-200 bg-white py-1 shadow-xl"
+          style={{ left: blockMenu.x, top: blockMenu.y }}
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          {blockMenu.submenu === 'root' ? (
+            <>
+              <ContextMenuButton
+                icon={<SquareStack className="h-4 w-4 text-gray-400" />}
+                onClick={() => setBlockMenu({ ...blockMenu, submenu: 'convert' })}
+              >
+                {t.editor.blockMenu.convert}
+              </ContextMenuButton>
+              <ContextMenuButton icon={<Trash2 className="h-4 w-4 text-gray-400" />} onClick={handleBlockDelete}>
+                {t.editor.blockMenu.delete}
+              </ContextMenuButton>
+              <ContextMenuButton icon={<Copy className="h-4 w-4 text-gray-400" />} onClick={() => { void handleBlockCopy(); }}>
+                {t.editor.blockMenu.copy}
+              </ContextMenuButton>
+              <ContextMenuButton icon={<Scissors className="h-4 w-4 text-gray-400" />} onClick={() => { void handleBlockCut(); }}>
+                {t.editor.blockMenu.cut}
+              </ContextMenuButton>
+              <ContextMenuButton icon={<Indent className="h-4 w-4 text-gray-400" />} onClick={handleBlockIndent}>
+                {t.editor.blockMenu.indent}
+              </ContextMenuButton>
+              <ContextMenuButton icon={<Plus className="h-4 w-4 text-gray-400" />} onClick={handleBlockInsertBelow}>
+                {t.editor.blockMenu.insertBelow}
+              </ContextMenuButton>
+            </>
+          ) : (
+            <>
+              {([
+                ['h1', t.editor.markdownToolbar.heading1, 'H1'],
+                ['h2', t.editor.markdownToolbar.heading2, 'H2'],
+                ['h3', t.editor.markdownToolbar.heading3, 'H3'],
+                ['h4', t.editor.markdownToolbar.heading4, 'H4'],
+                ['h5', t.editor.markdownToolbar.heading5, 'H5'],
+                ['h6', t.editor.markdownToolbar.heading6, 'H6'],
+                ['paragraph', t.editor.markdownToolbar.body, '正文'],
+                ['bullet', t.editor.markdownToolbar.unorderedList, '•'],
+                ['ordered', t.editor.markdownToolbar.orderedList, '1.'],
+                ['task', t.editor.markdownToolbar.taskList, '☑'],
+                ['code', t.editor.markdownToolbar.codeBlock, '</>'],
+                ['highlight', t.editor.markdownToolbar.highlightBlock, '高亮'],
+                ['quote', t.editor.markdownToolbar.quote, '“'],
+                ['columns', t.editor.markdownToolbar.columns, '分栏'],
+                ['collapse', t.editor.markdownToolbar.collapseBlock, '折叠'],
+              ] as Array<[BlockKind, string, string]>).map(([kind, label, mark]) => (
+                <ContextMenuButton
+                  key={kind}
+                  icon={<span className="inline-block w-4 text-center text-[10px] leading-none text-gray-400">{mark}</span>}
+                  onClick={() => convertCurrentBlock(kind)}
+                >
+                  {label}
+                </ContextMenuButton>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+
 
       {contextMenu && (
         <div

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Eye, EyeOff, AlertCircle, HelpCircle, Key } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Eye, EyeOff, AlertCircle, HelpCircle, Key, Fingerprint } from 'lucide-react';
 import { useStore } from '../store';
 import { useI18n } from '../i18n';
 import appIcon from '../assets/app-icon.png';
@@ -22,6 +22,81 @@ export function LockScreen() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [newHint, setNewHint] = useState('');
+
+  const [touchIDAvailable, setTouchIDAvailable] = useState(false);
+  const [touchIDBusy, setTouchIDBusy] = useState(false);
+  const [touchIDNotice, setTouchIDNotice] = useState('');
+
+  const touchIDErrorText = (code: string): string => {
+    switch (code) {
+      case 'cancelled':
+        return t.auth.touchIDCancelled;
+      case 'unavailable':
+        return t.auth.touchIDUnavailable;
+      case 'lockout':
+        return t.auth.touchIDLockout;
+      case 'not_found':
+        return t.auth.touchIDNotFound;
+      case 'stale':
+        return t.auth.touchIDStale;
+      case 'keychain_error':
+        return t.auth.touchIDKeychainError;
+      default:
+        return t.auth.touchIDFailed;
+    }
+  };
+
+  const handleTouchIDUnlock = async () => {
+    if (touchIDBusy) return;
+    setError('');
+    setTouchIDNotice('');
+    setTouchIDBusy(true);
+    try {
+      const result = await App.UnlockWithTouchID(t.auth.touchIDReasonUnlock);
+      if (result.success) {
+        setUnlocked(true);
+        return;
+      }
+      setTouchIDNotice(touchIDErrorText(result.code));
+      if (result.code === 'not_found' || result.code === 'stale') {
+        setTouchIDAvailable(false);
+      }
+    } catch (err) {
+      setTouchIDNotice(`${t.auth.touchIDKeychainError}：${String(err)}`);
+    } finally {
+      setTouchIDBusy(false);
+    }
+  };
+
+  // 若已关闭密码，锁屏出现时尝试静默自动解锁，避免卡住。
+  // Touch ID 仍只在用户点击按钮后验证，不自动弹出指纹。
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const auto = await App.TryAutoUnlock();
+        if (cancelled) return;
+        if (auto.success) {
+          setUnlocked(true);
+          return;
+        }
+      } catch {
+        // 自动解锁失败则继续显示锁屏
+      }
+      try {
+        const status = await App.GetTouchIDStatus();
+        if (cancelled) return;
+        const show = status.supported && status.enabled && (status.available || status.lockout);
+        setTouchIDAvailable(show);
+      } catch {
+        // 获取状态失败时只显示密码解锁
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleUnlock = async () => {
     setError('');
@@ -149,6 +224,24 @@ export function LockScreen() {
             >
               {loading ? t.common.loading : t.auth.unlock}
             </button>
+            {touchIDAvailable && (
+              <button
+                type="button"
+                onClick={handleTouchIDUnlock}
+                disabled={touchIDBusy || loading}
+                className="w-full py-3 border border-accent text-accent rounded-lg font-medium hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
+              >
+                <Fingerprint className="w-5 h-5" />
+                {touchIDBusy ? t.auth.touchIDVerifying : t.auth.useTouchID}
+              </button>
+            )}
+
+            {touchIDNotice && !error && (
+              <div className="flex items-center gap-2 text-gray-500 text-sm">
+                <Fingerprint className="w-4 h-4" />
+                {touchIDNotice}
+              </div>
+            )}
 
             <div className="flex justify-between text-sm">
               <button

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"locknote/internal/attachments"
 	"locknote/internal/backup"
+	"locknote/internal/credentials"
 	"locknote/internal/crypto"
 	"locknote/internal/database"
 	"locknote/internal/fsutil"
@@ -40,6 +41,7 @@ type Core struct {
 	tagService        *tags.Service
 	notebookService   *notebooks.Service
 	todoService       *todos.Service
+	credentialService *credentials.Service
 	attachmentService *attachments.Service
 	smartViewService  *smartviews.Service
 	backupService     *backup.Service
@@ -102,6 +104,7 @@ func New(dataDir string) (*Core, error) {
 		tagService:        tags.NewService(db),
 		notebookService:   notebooks.NewService(db),
 		todoService:       todos.NewService(db),
+		credentialService: credentials.NewService(db),
 		attachmentService: attachments.NewService(db, dataDir),
 		smartViewService:  smartviews.NewService(db),
 		backupService:     backup.NewService(dataDir),
@@ -231,6 +234,7 @@ func (c *Core) SetupPassword(password, hint, displayKey string) (*SetupResult, e
 	c.isUnlocked = true
 	c.noteService.SetMasterKey(dataKey)
 	c.todoService.SetMasterKey(dataKey)
+	c.credentialService.SetMasterKey(dataKey)
 	c.attachmentService.SetMasterKey(dataKey)
 	c.lastActivity = time.Now()
 	c.mu.Unlock()
@@ -270,6 +274,20 @@ func (c *Core) resolveDataKey(displayKey string) ([]byte, bool, error) {
 	return nil, false, nil
 }
 
+// VerifyMasterPassword 校验主密码是否正确（不改变解锁状态）。
+func (c *Core) VerifyMasterPassword(password string) error {
+	mp, err := c.db.GetMasterPassword()
+	if err != nil {
+		return err
+	}
+	passwordKey := c.cryptoService.DeriveKey(password, mp.Salt)
+	_, err = c.cryptoService.Decrypt(passwordKey, mp.Verifier)
+	if err != nil {
+		return errors.New("密码不正确")
+	}
+	return nil
+}
+
 // Unlock 使用密码解锁
 func (c *Core) Unlock(password string) (bool, error) {
 	mp, err := c.db.GetMasterPassword()
@@ -293,6 +311,7 @@ func (c *Core) Unlock(password string) (bool, error) {
 	c.isUnlocked = true
 	c.noteService.SetMasterKey(dataKey)
 	c.todoService.SetMasterKey(dataKey)
+	c.credentialService.SetMasterKey(dataKey)
 	c.attachmentService.SetMasterKey(dataKey)
 	c.lastActivity = time.Now()
 	c.mu.Unlock()
@@ -317,6 +336,7 @@ func (c *Core) Lock() {
 	}
 	c.noteService.SetMasterKey(nil)
 	c.todoService.SetMasterKey(nil)
+	c.credentialService.SetMasterKey(nil)
 	c.attachmentService.SetMasterKey(nil)
 	if c.lockTimer != nil {
 		c.lockTimer.Stop()
@@ -446,6 +466,7 @@ func (c *Core) ResetPasswordWithDataKey(displayKey, newPassword, newHint string)
 	c.isUnlocked = true
 	c.noteService.SetMasterKey(dataKey)
 	c.todoService.SetMasterKey(dataKey)
+	c.credentialService.SetMasterKey(dataKey)
 	c.attachmentService.SetMasterKey(dataKey)
 	c.mu.Unlock()
 
@@ -555,6 +576,10 @@ func (c *Core) Notebooks() *notebooks.Service {
 // Todos 返回待办服务
 func (c *Core) Todos() *todos.Service {
 	return c.todoService
+}
+
+func (c *Core) Credentials() *credentials.Service {
+	return c.credentialService
 }
 
 // Attachments 返回附件服务

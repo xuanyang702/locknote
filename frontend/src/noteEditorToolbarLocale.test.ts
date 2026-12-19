@@ -5,25 +5,29 @@ import { zhCN } from './i18n/locales/zh-CN.ts';
 import { zhTW } from './i18n/locales/zh-TW.ts';
 import { enUS } from './i18n/locales/en-US.ts';
 
-const keys = ['heading1', 'heading2', 'bold', 'italic', 'unorderedList', 'orderedList', 'quote', 'inlineCode', 'link', 'image'] as const;
+const keys = [
+  'heading1', 'heading2', 'heading3', 'heading4', 'heading5', 'heading6',
+  'body', 'bold', 'italic', 'strikethrough', 'underline', 'unorderedList', 'orderedList',
+  'quote', 'inlineCode', 'codeBlock', 'link', 'image', 'taskList', 'divider',
+  'undo', 'redo', 'insert', 'indent', 'outdent', 'textColor', 'highlight', 'align',
+  'highlightBlock', 'collapseBlock', 'columns',
+] as const;
 const source = readFileSync('src/components/NoteEditor.tsx', 'utf8');
+const toolbarSource = readFileSync('src/components/NoteMarkdownToolbar.tsx', 'utf8');
 
-test('every markdown toolbar action uses a localized title and accessible label', () => {
-  const actions = source.slice(source.indexOf('const markdownActions ='), source.indexOf('const titleFontSize =', source.indexOf('const markdownActions =')));
-  for (const key of keys) {
-    assert.equal(actions.includes('title: t.editor.markdownToolbar.' + key + ','), true);
-  }
-  assert.equal(source.includes('title={action.title}'), true);
-  assert.equal(source.includes('aria-label={action.title}'), true);
+test('note editor wires the rich markdown toolbar component', () => {
+  assert.equal(source.includes('NoteMarkdownToolbar'), true);
+  assert.equal(source.includes('labels={toolbarLabels}'), true);
+  assert.equal(toolbarSource.includes('aria-label={title}'), true);
 });
 
 test('markdown toolbar labels are translated in all three languages', () => {
-  const expected = [
-    [zhCN, ['一级标题', '二级标题', '加粗', '斜体', '无序列表', '有序列表', '引用', '行内代码', '链接', '图片']],
-    [zhTW, ['一級標題', '二級標題', '粗體', '斜體', '無序列表', '有序列表', '引用', '行內程式碼', '連結', '圖片']],
-    [enUS, ['Heading 1', 'Heading 2', 'Bold', 'Italic', 'Bullet List', 'Numbered List', 'Blockquote', 'Inline Code', 'Link', 'Image']],
-  ] as const;
-  for (const [locale, labels] of expected) {
-    assert.deepEqual(keys.map(key => locale.editor.markdownToolbar[key]), [...labels]);
+  for (const key of keys) {
+    assert.equal(typeof zhCN.editor.markdownToolbar[key], 'string');
+    assert.equal(typeof zhTW.editor.markdownToolbar[key], 'string');
+    assert.equal(typeof enUS.editor.markdownToolbar[key], 'string');
   }
+  assert.equal(zhCN.editor.markdownToolbar.body, '正文');
+  assert.equal(zhCN.editor.blockMenu.convert, '转化为');
+  assert.equal(enUS.editor.blockMenu.convert, 'Turn into');
 });

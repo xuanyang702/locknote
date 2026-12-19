@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, Check, ChevronDown, Clock, Folder, Globe, HardDrive, Info, Key, Monitor, Moon, Palette, Settings, Trash2, type LucideIcon } from 'lucide-react';
+import { AlertCircle, Check, ChevronDown, Clock, Folder, Globe, HardDrive, Info, Key, Fingerprint, Monitor, Moon, Palette, Settings, Trash2, type LucideIcon } from 'lucide-react';
 import { useStore } from '../store';
 import { formatMessage, useI18n, type Language } from '../i18n';
 import { themeOptions, useTheme } from '../theme';
 import { BackupView } from './BackupView';
 import { TrashView } from './TrashView';
 import * as App from '../../wailsjs/go/main/App';
+import { main } from '../../wailsjs/go/models';
 import { BrowserOpenURL } from '../../wailsjs/runtime/runtime';
 
 type SettingsTab = 'settings' | 'backup' | 'trash';
@@ -16,8 +17,6 @@ interface SettingsTabItem {
   icon: LucideIcon;
 }
 
-const LINE_NUMBERS_STORAGE_KEY = 'locknote-editor-show-line-numbers';
-const LINE_NUMBERS_CHANGE_EVENT = 'locknote-editor-show-line-numbers-change';
 const selectControlClassName = 'w-full appearance-none rounded-xl border border-gray-200 bg-white px-4 py-3 pr-11 text-sm font-medium text-gray-800 shadow-sm transition-all hover:border-primary-300 focus:border-accent focus:outline-none focus:ring-4 focus:ring-primary-100';
 const textInputControlClassName = 'w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-800 shadow-sm transition-all placeholder:text-gray-400 hover:border-primary-300 focus:border-accent focus:outline-none focus:ring-4 focus:ring-primary-100';
 
@@ -28,7 +27,6 @@ export function SettingsView() {
   const [autoLockMinutes, setAutoLockMinutes] = useState(5);
   const [lockOnMinimize, setLockOnMinimize] = useState(false);
   const [lockOnSleep, setLockOnSleep] = useState(true);
-  const [showLineNumbers, setShowLineNumbers] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [activeTab, setActiveTab] = useState<SettingsTab>('settings');
@@ -39,6 +37,12 @@ export function SettingsView() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [newHint, setNewHint] = useState('');
   const [changingPassword, setChangingPassword] = useState(false);
+  const [touchIDStatus, setTouchIDStatus] = useState<main.TouchIDStatus | null>(null);
+  const [touchIDBusy, setTouchIDBusy] = useState(false);
+  const [passwordLockStatus, setPasswordLockStatus] = useState<main.PasswordLockStatus | null>(null);
+  const [passwordLockBusy, setPasswordLockBusy] = useState(false);
+  const [showDisablePassword, setShowDisablePassword] = useState(false);
+  const [disablePasswordInput, setDisablePasswordInput] = useState('');
 
   const getPasswordStrength = (password: string) => {
     if (!password) return { score: 0 as 0 | 1 | 2 | 3, label: t.common.none, color: 'bg-gray-200' };
@@ -73,13 +77,91 @@ export function SettingsView() {
   }, [settings]);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(LINE_NUMBERS_STORAGE_KEY);
-      setShowLineNumbers(saved !== 'false');
-    } catch {
-      setShowLineNumbers(true);
-    }
+    App.GetTouchIDStatus()
+      .then(setTouchIDStatus)
+      .catch(() => setTouchIDStatus(null));
+    App.GetPasswordLockStatus()
+      .then(setPasswordLockStatus)
+      .catch(() => setPasswordLockStatus(null));
   }, []);
+
+  const handleToggleTouchID = async (enable: boolean) => {
+    setTouchIDBusy(true);
+    setMessage(null);
+    try {
+      if (enable) {
+        const result = await App.EnableTouchID(t.auth.touchIDReasonEnable);
+        if (result.success) {
+          setMessage({ type: 'success', text: t.settings.touchIDEnabled });
+        } else if (result.code !== 'cancelled') {
+          setMessage({ type: 'error', text: `${t.settings.touchIDEnableFailed}（${result.code}）` });
+        }
+      } else {
+        await App.DisableTouchID();
+        setMessage({ type: 'success', text: t.settings.touchIDDisabled });
+      }
+      setTouchIDStatus(await App.GetTouchIDStatus());
+    } catch (error) {
+      setMessage({
+        type: 'error',
+        text: `${enable ? t.settings.touchIDEnableFailed : t.settings.touchIDDisableFailed}：${String(error)}`,
+      });
+    } finally {
+      setTouchIDBusy(false);
+    }
+  };
+
+  const closeDisablePasswordDialog = () => {
+    setShowDisablePassword(false);
+    setDisablePasswordInput('');
+  };
+
+  const handleTogglePasswordLock = async (disable: boolean) => {
+    if (disable) {
+      setShowDisablePassword(true);
+      return;
+    }
+    setPasswordLockBusy(true);
+    setMessage(null);
+    try {
+      const result = await App.EnablePasswordLock();
+      if (result.success) {
+        setMessage({ type: 'success', text: t.settings.disablePasswordOff });
+      } else if (result.code === 'unavailable') {
+        setMessage({ type: 'error', text: t.settings.disablePasswordUnsupported });
+      } else {
+        setMessage({ type: 'error', text: `${t.settings.enablePasswordFailed}（${result.code}）` });
+      }
+      setPasswordLockStatus(await App.GetPasswordLockStatus());
+    } catch (error) {
+      setMessage({ type: 'error', text: `${t.settings.enablePasswordFailed}：${String(error)}` });
+    } finally {
+      setPasswordLockBusy(false);
+    }
+  };
+
+  const handleConfirmDisablePassword = async () => {
+    setPasswordLockBusy(true);
+    setMessage(null);
+    try {
+      const result = await App.DisablePasswordLock(disablePasswordInput);
+      if (result.success) {
+        setMessage({ type: 'success', text: t.settings.disablePasswordOn });
+        closeDisablePasswordDialog();
+      } else if (result.code === 'wrong_password') {
+        setMessage({ type: 'error', text: t.settings.disablePasswordWrong });
+      } else if (result.code === 'unavailable') {
+        setMessage({ type: 'error', text: t.settings.disablePasswordUnsupported });
+      } else {
+        setMessage({ type: 'error', text: `${t.settings.disablePasswordFailed}（${result.code}）` });
+      }
+      setPasswordLockStatus(await App.GetPasswordLockStatus());
+    } catch (error) {
+      setMessage({ type: 'error', text: `${t.settings.disablePasswordFailed}：${String(error)}` });
+    } finally {
+      setPasswordLockBusy(false);
+    }
+  };
 
   const themeLabels = {
     themeApple: t.settings.themeApple,
@@ -99,16 +181,6 @@ export function SettingsView() {
     setNewPassword('');
     setConfirmPassword('');
     setNewHint('');
-  };
-
-  const handleToggleLineNumbers = (value: boolean) => {
-    setShowLineNumbers(value);
-    try {
-      localStorage.setItem(LINE_NUMBERS_STORAGE_KEY, value ? 'true' : 'false');
-      window.dispatchEvent(new Event(LINE_NUMBERS_CHANGE_EVENT));
-    } catch {
-      // localStorage not available
-    }
   };
 
   const handleSaveSettings = async () => {
@@ -282,24 +354,6 @@ export function SettingsView() {
               <div className="p-6 border border-gray-200 rounded-xl">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-3">
-                    <Settings className="w-5 h-5 text-accent" />
-                    <h3 className="font-semibold text-gray-800">{t.settings.editor}</h3>
-                  </div>
-                  <label className="flex cursor-pointer items-center gap-3">
-                    <input
-                      type="checkbox"
-                      checked={showLineNumbers}
-                      onChange={(e) => handleToggleLineNumbers(e.target.checked)}
-                      className="h-5 w-5 rounded border-gray-300 text-accent focus:ring-accent"
-                    />
-                    <span className="text-sm text-gray-700">{t.settings.showLineNumbers}</span>
-                  </label>
-                </div>
-              </div>
-
-              <div className="p-6 border border-gray-200 rounded-xl">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex items-center gap-3">
                     <Key className="w-5 h-5 text-accent" />
                     <h3 className="font-semibold text-gray-800">{t.settings.password}</h3>
                   </div>
@@ -311,6 +365,57 @@ export function SettingsView() {
                   </button>
                 </div>
               </div>
+
+              {passwordLockStatus?.supported && (
+                <div className="p-6 border border-gray-200 rounded-xl">
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-start gap-3">
+                      <Key className="w-5 h-5 text-accent mt-0.5" />
+                      <div>
+                        <h3 className="font-semibold text-gray-800">{t.settings.disablePassword}</h3>
+                        <p className="text-sm text-gray-500 mt-1">{t.settings.disablePasswordDesc}</p>
+                      </div>
+                    </div>
+                    <label className="flex cursor-pointer items-center gap-3 self-start sm:self-center">
+                      <input
+                        type="checkbox"
+                        checked={!!passwordLockStatus.disabled}
+                        disabled={passwordLockBusy}
+                        onChange={(e) => handleTogglePasswordLock(e.target.checked)}
+                        className="h-5 w-5 rounded border-gray-300 text-accent focus:ring-accent"
+                      />
+                      <span className="text-sm text-gray-700">{t.settings.disablePasswordEnable}</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {touchIDStatus?.supported && (
+                <div className="p-6 border border-gray-200 rounded-xl">
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-start gap-3">
+                      <Fingerprint className="w-5 h-5 text-accent mt-0.5" />
+                      <div>
+                        <h3 className="font-semibold text-gray-800">{t.settings.touchID}</h3>
+                        <p className="text-sm text-gray-500 mt-1">{t.settings.touchIDDesc}</p>
+                        {!touchIDStatus.available && !touchIDStatus.enabled && (
+                          <p className="text-sm text-amber-600 mt-1">{t.settings.touchIDNotAvailable}</p>
+                        )}
+                      </div>
+                    </div>
+                    <label className="flex cursor-pointer items-center gap-3 self-start sm:self-center">
+                      <input
+                        type="checkbox"
+                        checked={touchIDStatus.enabled}
+                        disabled={touchIDBusy || (!touchIDStatus.available && !touchIDStatus.enabled)}
+                        onChange={(e) => handleToggleTouchID(e.target.checked)}
+                        className="h-5 w-5 rounded border-gray-300 text-accent focus:ring-accent"
+                      />
+                      <span className="text-sm text-gray-700">{t.settings.touchIDEnable}</span>
+                    </label>
+                  </div>
+                </div>
+              )}
 
               <div className="p-6 border border-gray-200 rounded-xl">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -414,6 +519,56 @@ export function SettingsView() {
         {activeTab === 'backup' && <BackupView embedded />}
         {activeTab === 'trash' && <TrashView embedded />}
       </div>
+
+      {showDisablePassword && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4" onClick={closeDisablePasswordDialog}>
+          <div
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="disable-password-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 id="disable-password-title" className="text-lg font-semibold text-gray-800">
+              {t.settings.disablePasswordConfirmTitle}
+            </h3>
+            <p className="mt-2 text-sm text-gray-500">{t.settings.disablePasswordConfirmHint}</p>
+            <div className="mt-5">
+              <label className="mb-2 block text-sm font-medium text-gray-700">{t.settings.currentPassword}</label>
+              <input
+                type="password"
+                value={disablePasswordInput}
+                onChange={(e) => setDisablePasswordInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleConfirmDisablePassword();
+                  }
+                }}
+                className={textInputControlClassName}
+                autoFocus
+              />
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={closeDisablePasswordDialog}
+                className="rounded-xl border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              >
+                {t.common.cancel}
+              </button>
+              <button
+                type="button"
+                disabled={passwordLockBusy || !disablePasswordInput}
+                onClick={() => void handleConfirmDisablePassword()}
+                className="rounded-xl bg-accent px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-primary-600 disabled:opacity-50"
+              >
+                {t.settings.disablePassword}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showChangePassword && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4" onClick={closeChangePasswordDialog}>

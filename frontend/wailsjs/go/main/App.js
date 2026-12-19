@@ -34,6 +34,10 @@ export function CreateBackup() {
   return window['go']['main']['App']['CreateBackup']();
 }
 
+export function CreateCredential(arg1) {
+  return window['go']['main']['App']['CreateCredential'](arg1);
+}
+
 export function CreateImageFromDataURL(arg1, arg2, arg3) {
   return window['go']['main']['App']['CreateImageFromDataURL'](arg1, arg2, arg3);
 }
@@ -66,6 +70,10 @@ export function DeleteAttachment(arg1) {
   return window['go']['main']['App']['DeleteAttachment'](arg1);
 }
 
+export function DeleteCredential(arg1) {
+  return window['go']['main']['App']['DeleteCredential'](arg1);
+}
+
 export function DeleteNote(arg1) {
   return window['go']['main']['App']['DeleteNote'](arg1);
 }
@@ -94,6 +102,22 @@ export function DetachAttachmentFromNote(arg1, arg2) {
   return window['go']['main']['App']['DetachAttachmentFromNote'](arg1, arg2);
 }
 
+export function DisablePasswordLock(arg1) {
+  return window['go']['main']['App']['DisablePasswordLock'](arg1);
+}
+
+export function DisableTouchID() {
+  return window['go']['main']['App']['DisableTouchID']();
+}
+
+export function EnablePasswordLock() {
+  return window['go']['main']['App']['EnablePasswordLock']();
+}
+
+export function EnableTouchID(arg1) {
+  return window['go']['main']['App']['EnableTouchID'](arg1);
+}
+
 export function ExportDiagramSVG(arg1) {
   return window['go']['main']['App']['ExportDiagramSVG'](arg1);
 }
@@ -114,6 +138,10 @@ export function GetAttachmentThumbnailDataURL(arg1) {
   return window['go']['main']['App']['GetAttachmentThumbnailDataURL'](arg1);
 }
 
+export function GetCredential(arg1) {
+  return window['go']['main']['App']['GetCredential'](arg1);
+}
+
 export function GetDataDir() {
   return window['go']['main']['App']['GetDataDir']();
 }
@@ -130,6 +158,10 @@ export function GetPasswordHint() {
   return window['go']['main']['App']['GetPasswordHint']();
 }
 
+export function GetPasswordLockStatus() {
+  return window['go']['main']['App']['GetPasswordLockStatus']();
+}
+
 export function GetSettings() {
   return window['go']['main']['App']['GetSettings']();
 }
@@ -144,6 +176,10 @@ export function GetStartupError() {
 
 export function GetTodo(arg1) {
   return window['go']['main']['App']['GetTodo'](arg1);
+}
+
+export function GetTouchIDStatus() {
+  return window['go']['main']['App']['GetTouchIDStatus']();
 }
 
 export function GetVersion() {
@@ -176,6 +212,10 @@ export function IsUnlocked() {
 
 export function ListAttachments() {
   return window['go']['main']['App']['ListAttachments']();
+}
+
+export function ListCredentials() {
+  return window['go']['main']['App']['ListCredentials']();
 }
 
 export function ListDeletedAttachments() {
@@ -298,12 +338,24 @@ export function SoftDeleteNote(arg1) {
   return window['go']['main']['App']['SoftDeleteNote'](arg1);
 }
 
+export function TryAutoUnlock() {
+  return window['go']['main']['App']['TryAutoUnlock']();
+}
+
 export function Unlock(arg1) {
   return window['go']['main']['App']['Unlock'](arg1);
 }
 
+export function UnlockWithTouchID(arg1) {
+  return window['go']['main']['App']['UnlockWithTouchID'](arg1);
+}
+
 export function UpdateActivity() {
   return window['go']['main']['App']['UpdateActivity']();
+}
+
+export function UpdateCredential(arg1) {
+  return window['go']['main']['App']['UpdateCredential'](arg1);
 }
 
 export function UpdateNote(arg1, arg2, arg3) {
